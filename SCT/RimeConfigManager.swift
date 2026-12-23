@@ -395,16 +395,15 @@ final class RimeConfigManager: ObservableObject {
             let url = rimePath.appendingPathComponent(fileName)
 
             do {
-                // 1. Remove from schema_list if present in patch
-                var patch = patchConfigs[.default] ?? [:]
-                if var schemaList = patch["schema_list"] as? [[String: Any]] {
+                // 1. Remove from the latest schema_list on disk, keeping unrelated patches.
+                let patchURL = rimePath.appendingPathComponent("default.custom.yaml")
+                try RimePatchFile.edit(patchURL) { patch in
+                    guard var schemaList = patch["schema_list"] as? [[String: Any]] else { return false }
                     let originalCount = schemaList.count
                     schemaList.removeAll { ($0["schema"] as? String) == id }
-                    if schemaList.count != originalCount {
-                        patch["schema_list"] = schemaList
-                        patchConfigs[.default] = patch
-                        saveFullPatch(in: .default)
-                    }
+                    guard schemaList.count != originalCount else { return false }
+                    RimePatchFile.set(schemaList, for: "schema_list", in: &patch)
+                    return true
                 }
 
                 // 2. Delete the file
@@ -694,26 +693,16 @@ final class RimeConfigManager: ObservableObject {
             isDirty = true
         }
 
-        // 1. Update patchConfigs
-        var patch = patchConfigs[domain] ?? [:]
-        patch.removeValue(forKey: keyPath)
-        patchConfigs[domain] = patch
+        // Cancel a pending save of the value being reset.
+        saveTasks["\(domain.rawValue)/\(keyPath)"]?.cancel()
 
-        // 2. Save the updated patch file
-        saveFullPatch(in: domain)
-
-        // 3. Reload everything to get back to base values
-        loadConfig()
-    }
-
-    private func saveFullPatch(in domain: ConfigDomain) {
-        withSecurityScopedAccess {
-            var root = loadPatchRoot(for: domain)
-            let normalized = normalizeFlatPatch(patchConfigs[domain] ?? [:])
-            patchConfigs[domain] = normalized
-            root["patch"] = normalized
-            savePatchRoot(root, for: domain)
+        // Read the latest patch and reset just this entry, not the cached snapshot.
+        editPatch(in: domain) { patch in
+            RimePatchFile.remove(keyPath, from: &patch)
         }
+        let resultMessage = statusMessage
+        loadConfig()
+        statusMessage = resultMessage
     }
 
     func loadRawYaml(for domain: ConfigDomain) -> String {
@@ -793,41 +782,22 @@ final class RimeConfigManager: ObservableObject {
     }
 
     private func saveToPatch(_ value: Any, for keyPath: String, in domain: ConfigDomain) {
+        editPatch(in: domain) { patch in
+            RimePatchFile.set(normalizePatchValue(value), for: keyPath, in: &patch)
+            return true
+        }
+    }
+
+    private func editPatch(in domain: ConfigDomain, _ edit: (inout [String: Any]) -> Bool) {
         withSecurityScopedAccess {
-            var root = loadPatchRoot(for: domain)
-            var patch = root["patch"] as? [String: Any] ?? [:]
-
-            // Use flat keys (e.g., "style/font_face") instead of nested structures.
-            // This is the most robust way to patch Rime configs without overwriting sibling keys.
-            patch[keyPath] = value
-            root["patch"] = normalizeFlatPatch(patch)
-
-            savePatchRoot(root, for: domain)
-        }
-    }
-
-    private func loadPatchRoot(for domain: ConfigDomain) -> [String: Any] {
-        let fileName = "\(domain.rawValue).custom.yaml"
-        let url = rimePath.appendingPathComponent(fileName)
-        if fileManager.fileExists(atPath: url.path),
-           let contents = try? String(contentsOf: url, encoding: .utf8),
-           let existingRoot = try? Yams.load(yaml: contents) as? [String: Any] {
-            return existingRoot
-        }
-        return [:]
-    }
-
-    private func savePatchRoot(_ root: [String: Any], for domain: ConfigDomain) {
-        let fileName = "\(domain.rawValue).custom.yaml"
-        let url = rimePath.appendingPathComponent(fileName)
-        do {
-            // sortKeys: true ensures consistent output order
-            // allowUnicode: true ensures Chinese characters are not escaped
-            let yaml = try Yams.dump(object: root, width: -1, allowUnicode: true, sortKeys: true)
-            try yaml.write(to: url, atomically: true, encoding: .utf8)
-            statusMessage = String(format: L10n.saveSuccess, fileName)
-        } catch {
-            statusMessage = String(format: L10n.saveFailed, error.localizedDescription)
+            let fileName = "\(domain.rawValue).custom.yaml"
+            let url = rimePath.appendingPathComponent(fileName)
+            do {
+                try RimePatchFile.edit(url, edit)
+                statusMessage = String(format: L10n.saveSuccess, fileName)
+            } catch {
+                statusMessage = String(format: L10n.saveFailed, error.localizedDescription)
+            }
         }
     }
 
@@ -945,7 +915,7 @@ final class RimeConfigManager: ObservableObject {
         let url = rimePath.appendingPathComponent(fileName)
           guard fileManager.fileExists(atPath: url.path),
               let contents = try? String(contentsOf: url, encoding: .utf8),
-              let root = try? Yams.load(yaml: contents) as? [String: Any],
+              let root = try? RimeYAML.load(contents) as? [String: Any],
               let patch = root["patch"] as? [String: Any] else {
             return [:]
         }
@@ -956,7 +926,7 @@ final class RimeConfigManager: ObservableObject {
         let url = rimePath.appendingPathComponent(fileName)
         guard fileManager.fileExists(atPath: url.path),
               let contents = try? String(contentsOf: url, encoding: .utf8),
-              let root = try? Yams.load(yaml: contents) as? [String: Any] else {
+              let root = try? RimeYAML.load(contents) as? [String: Any] else {
             return [:]
         }
           return normalizeRimeDictionary(root)
