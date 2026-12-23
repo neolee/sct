@@ -811,7 +811,7 @@ final class RimeConfigManager: ObservableObject {
         let url = rimePath.appendingPathComponent(fileName)
         if fileManager.fileExists(atPath: url.path),
            let contents = try? String(contentsOf: url, encoding: .utf8),
-           let existingRoot = try? Yams.load(yaml: contents) as? [String: Any] {
+           let existingRoot = try? RimeYAML.load(contents) as? [String: Any] {
             return existingRoot
         }
         return [:]
@@ -945,7 +945,7 @@ final class RimeConfigManager: ObservableObject {
         let url = rimePath.appendingPathComponent(fileName)
           guard fileManager.fileExists(atPath: url.path),
               let contents = try? String(contentsOf: url, encoding: .utf8),
-              let root = try? Yams.load(yaml: contents) as? [String: Any],
+              let root = try? RimeYAML.load(contents) as? [String: Any],
               let patch = root["patch"] as? [String: Any] else {
             return [:]
         }
@@ -956,7 +956,7 @@ final class RimeConfigManager: ObservableObject {
         let url = rimePath.appendingPathComponent(fileName)
         guard fileManager.fileExists(atPath: url.path),
               let contents = try? String(contentsOf: url, encoding: .utf8),
-              let root = try? Yams.load(yaml: contents) as? [String: Any] else {
+              let root = try? RimeYAML.load(contents) as? [String: Any] else {
             return [:]
         }
           return normalizeRimeDictionary(root)

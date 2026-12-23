@@ -199,7 +199,7 @@ struct AdvancedRowView: View {
         // Try parsing as YAML for complex types (arrays or dictionaries)
         // We check if it looks like a YAML object/array or if it's a multi-line string
         if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") || trimmed.hasPrefix("-") || trimmed.contains("\n") {
-            if let obj = try? Yams.load(yaml: trimmed) {
+            if let obj = try? RimeYAML.load(trimmed) {
                 return obj
             }
         }
